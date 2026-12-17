@@ -1,0 +1,4 @@
+- [ ] Peli on yksi tiedosto `pelit/<tunnus>.html`, eikä se hae mitään verkosta
+- [ ] Rivi lisätty tiedostoon `pelit.json`
+- [ ] Kokeiltu pelisivun kohdassa "Kokeile omaa peliä" puhelimella
+- [ ] Peli on oma tekemäni, ja se saa olla täällä MIT-lisenssillä

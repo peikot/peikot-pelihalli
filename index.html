@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="only light">
+<title>Pelihalli · Vuoreksen Peikot</title>
+<link rel="stylesheet" href="sivu/sivu.css">
+</head>
+<body>
+<header>Vuoreksen Peikot</header>
+<main><section class="card" id="halli"><p class="muted">Haetaan…</p></section></main>
+<script src="sivu/pelihalli.js"></script>
+<script>
+/* Julkinen pelisivu: pelit.json on lista, pelit/<id>.html yksi peli. Pelit ajetaan samassa suljetussa kehyksessä
+   (sivu/pelihalli.js) kuin seuran omalla sivulla, mutta oletuspeikolla ja ilman ennätyslistaa: paras tulos pysyy
+   vain tämän käynnin ajan. "Kokeile omaa peliä" ajaa omalta laitteelta valitun tiedoston samalla tavalla. */
+(function () {
+  'use strict';
+  var el = document.getElementById('halli'), PELIT = null, KUVAT = null, lahteet = {}, paras = {}, nakyma = null, oma = null;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+  function hae(osoite) { return fetch(osoite).then(function (r) { if (!r.ok) { throw new Error(osoite + ' ' + r.status); } return r.text(); }); }
+
+  function lista() {
+    el.innerHTML = '<h2 class="omat-otsikko">Pelihalli</h2>' +
+      (PELIT.length ? PELIT.map(function (p) {
+        return '<a class="ph-peli" href="#pelihalli/' + p.id + '"><span><span class="ph-nimi">' + esc(p.nimi) + '</span>' +
+          (p.tekija ? '<span class="ph-tekija">Tekijä: ' + esc(p.tekija) + '</span>' : '') + '<span class="ph-pelaa">Pelaa ›</span></span></a>';
+      }).join('') : '<p class="muted">Pelejä ei saatu haettua.</p>') +
+      '<p class="oma-peli"><a href="https://github.com/peikot/peikot-pelihalli#readme">Tee oma peli ›</a>' +
+      '<label>Kokeile omaa peliä<input type="file" accept=".html,.htm,text/html"></label></p>';
+  }
+  function pelaa(p, lahde) {
+    nakyma = Pelihalli.nakyma(el, { peli: p, lahde: lahde, pelaaja: { id: 'sina', nimi: 'Sinä', kuvat: KUVAT },
+      lista: paras[p.id] ? [{ id: 'sina', nimi: 'Sinä', paras: paras[p.id], ts: 0 }] : [],
+      kirjaa: function (n) { paras[p.id] = n; } });
+  }
+  function reitti() {
+    if (nakyma) { nakyma.sulje(); nakyma = null; }
+    if (!PELIT || !KUVAT) { return; }
+    var m = /^#pelihalli\/([a-z0-9-]+)/.exec(location.hash), p = m && PELIT.filter(function (x) { return x.id === m[1]; })[0];
+    if (location.hash === '#oma' && oma) { pelaa(oma.peli, oma.lahde); return; }
+    if (!p) { lista(); return; }
+    window.scrollTo(0, 0);
+    if (p.id in lahteet) { pelaa(p, lahteet[p.id]); return; }
+    el.innerHTML = '<p class="muted">Haetaan…</p>';
+    hae('pelit/' + p.id + '.html').catch(function () { return ''; }).then(function (t) { lahteet[p.id] = t; reitti(); });
+  }
+
+  // Oma pelitiedosto laitteelta: ei lähde minnekään, ajetaan vain tässä selaimessa
+  el.addEventListener('change', function (e) {
+    var t = e.target.files && e.target.files[0];
+    if (!t) { return; }
+    var lukija = new FileReader();
+    lukija.onload = function () {
+      oma = { peli: { id: 'oma', nimi: t.name.replace(/\.html?$/i, '').slice(0, 40), tekija: '', ohje: 'Napauta ja aloita.', katto: Pelihalli.KATTO_MAX }, lahde: String(lukija.result) };
+      if (location.hash === '#oma') { reitti(); } else { location.hash = '#oma'; }
+    };
+    lukija.readAsText(t);
+  });
+  window.addEventListener('hashchange', reitti);
+
+  hae('pelit.json').then(function (t) { PELIT = JSON.parse(t).map(Pelihalli.kelpaaPeli).filter(Boolean); })
+    .catch(function () { PELIT = []; }).then(reitti);
+  Promise.all(['perus', 'harmi', 'tuuletus'].map(function (n) { return hae('peikko/' + n + '.svg'); }))
+    .then(function (k) { KUVAT = { perus: k[0], harmi: k[1], tuuletus: k[2] }; })
+    .catch(function () { KUVAT = {}; }).then(reitti);
+})();
+</script>
+</body>
+</html>

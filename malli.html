@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="fi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mallipeli</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #dfeee6; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+</style>
+<canvas id="c"></canvas>
+<script>
+/* Mallipeli: napauta peikkoa niin monta kertaa kuin ehdit kymmenessä sekunnissa.
+   Kopioi tämä tiedosto oman pelisi pohjaksi. Kaikki, mitä sivu pelistä tarvitsee, on merkitty sanalla SIVU. */
+(function () {
+  'use strict';
+  var AIKA = 10;   // kierroksen pituus sekunteina
+
+  // SIVU: peli kertoo sivulle kolme asiaa. 'valmis' kerran alussa, 'pisteet' aina kun tulos muuttuu (kierros alkaa
+  // nollalla) ja 'loppu', kun kierros päättyy. n on kokonaisluku.
+  function sivulle(tyyppi, n) {
+    if (parent !== window) { parent.postMessage({ peikkopeli: 1, tyyppi: tyyppi, n: n }, '*'); }
+  }
+  // SIVU: sivu vastaa 'valmis'-viestiin pelaajan peikolla (kolme SVG-kuvaa merkkijonoina: perus, harmi, tuuletus)
+  // ja pelaajan omalla ennätyksellä. Kuvan koko on 348 x 280, jalat ovat 95 % korkeudella.
+  var KUVAT = {}, ENNATYS = 0;
+  addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.source !== parent || !d || d.peikkopeli !== 1 || d.tyyppi !== 'peikko') { return; }
+    ENNATYS = +d.ennatys || 0;
+    Object.keys(d.kuvat || {}).forEach(function (nimi) {
+      var img = new Image();
+      img.onload = function () { KUVAT[nimi] = img; };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(d.kuvat[nimi]);
+    });
+  });
+
+  var cv = document.getElementById('c'), g = cv.getContext('2d');
+  var vaihe = 'alku', pisteet = 0, loppuu = 0, loppui = 0, uusiEnnatys = false;
+
+  function piirra(nyt) {
+    var w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#dfeee6'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#3d6a35'; g.fillRect(0, h * .8, w, h * .2);
+
+    if (vaihe === 'peli' && nyt >= loppuu) {
+      vaihe = 'loppu'; loppui = nyt;
+      uusiEnnatys = pisteet > ENNATYS; ENNATYS = Math.max(ENNATYS, pisteet);
+      sivulle('loppu', pisteet);
+    }
+    // Peikko: iloinen uudesta ennätyksestä, harmissaan muuten lopussa
+    var kuva = KUVAT[vaihe === 'loppu' ? (uusiEnnatys ? 'tuuletus' : 'harmi') : 'perus'] || KUVAT.perus;
+    var k = Math.min(h * .45, w * .6), l = k * 348 / 280;
+    if (kuva) { g.drawImage(kuva, w / 2 - l / 2, h * .8 - k * .95, l, k); }
+    else { g.fillStyle = '#2e7d32'; g.fillRect(w / 2 - 30, h * .8 - 90, 60, 90); }   // tiedosto avattu ilman sivua
+
+    if (vaihe === 'peli') {
+      g.fillStyle = '#004d26'; g.textAlign = 'right'; g.font = '800 44px system-ui, sans-serif';
+      g.fillText(pisteet, w - 14, 50);
+      g.font = '700 18px system-ui, sans-serif';
+      g.fillText(Math.ceil(loppuu - nyt) + ' s', w - 14, 76);
+    }
+    requestAnimationFrame(function (ms) { piirra(ms / 1000); });
+  }
+
+  function painallus() {
+    var nyt = performance.now() / 1000;
+    if (vaihe === 'peli') { pisteet++; sivulle('pisteet', pisteet); return; }
+    if (vaihe === 'loppu' && nyt - loppui < .6) { return; }   // viimeinen hätänapautus ei aloita uutta kierrosta
+    vaihe = 'peli'; pisteet = 0; loppuu = nyt + AIKA;
+    sivulle('pisteet', 0);
+  }
+  cv.addEventListener('pointerdown', function (e) { e.preventDefault(); painallus(); });
+  addEventListener('keydown', function (e) {
+    if (e.key !== ' ' && e.key !== 'Enter') { return; }
+    e.preventDefault();
+    if (!e.repeat) { painallus(); }
+  });
+
+  piirra(0);
+  sivulle('valmis');
+})();
+</script>

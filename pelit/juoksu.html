@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="fi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peikkojuoksu</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #dfeee6; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+</style>
+<canvas id="c"></canvas>
+<script>
+/* Peikkojuoksu: peikko hyppää kivien, sienten ja juurien yli. Ylitetystä esteestä piste, kolmas osuma lopettaa.
+   Napautus, välilyönti tai nuoli ylös hyppää. Mitat ovat maailman yksiköitä: ruutu skaalataan niin, että leveyttä näkyy
+   vähintään LEVEYS ja korkeutta vähintään KORKEUS. */
+(function (juuri) {
+  'use strict';
+
+  // ── Säännöt (puhtaita funktioita, testattavissa ilman selainta) ──
+  var LEVEYS = 420, KORKEUS = 400;
+  var PAINO = 2200, PONNISTUS = 760;         // yks/s² ja yks/s: lakikorkeus 131, ilmassa 0,69 s
+  var VAUHTI0 = 230, KIIHTYVYYS = 6, VAUHTI_MAX = 480;
+  var VALI_MIN = .95, VALI_MAX = 1.7;        // esteiden väli sekunteina: aina pidempi kuin hyppy
+  var ELAMAT = 3, SUOJA = 1;                 // osuman jälkeen sekunti koskemattomana
+  var PEIKKO_L = 30, PEIKKO_K = 60, ARMO = 4;
+  var ESTEET = [{ laji: 'kivi', l: 34, k: 26 }, { laji: 'sieni', l: 26, k: 34 }, { laji: 'juuri', l: 46, k: 18 }];
+
+  function vauhti(pisteet) { return Math.min(VAUHTI_MAX, VAUHTI0 + KIIHTYVYYS * pisteet); }
+  function uusiPeli(px) { return { px: px, y: 0, vy: 0, esteet: [], seuraava: 1, pisteet: 0, elamat: ELAMAT, suoja: 0, matka: 0, ohi: false }; }
+  function hyppaa(p) {
+    if (p.ohi || p.y > 0) { return false; }
+    p.vy = PONNISTUS;
+    return true;
+  }
+  function osuu(p, e) {
+    return e.x < p.px + PEIKKO_L / 2 && e.x + e.l > p.px - PEIKKO_L / 2 && p.y < e.k - ARMO;
+  }
+  // Aika kuluu dt sekuntia. leveys = näkyvän maailman leveys, arpa = funktio 0..1. Palauttaa 'piste', 'osuma', 'loppu' tai null.
+  function askel(p, dt, leveys, arpa) {
+    if (p.ohi) { return null; }
+    var v = vauhti(p.pisteet), tapahtui = null;
+    p.matka += v * dt;
+    p.suoja = Math.max(0, p.suoja - dt);
+
+    p.vy -= PAINO * dt;
+    p.y = Math.max(0, p.y + p.vy * dt);
+    if (p.y === 0) { p.vy = 0; }
+
+    p.seuraava -= dt;
+    if (p.seuraava <= 0) {
+      var m = ESTEET[Math.floor(arpa() * ESTEET.length) % ESTEET.length];
+      p.esteet.push({ laji: m.laji, l: m.l, k: m.k, x: leveys + 20, osui: false, laskettu: false });
+      p.seuraava = VALI_MIN + arpa() * (VALI_MAX - VALI_MIN);
+    }
+
+    p.esteet.forEach(function (e) {
+      e.x -= v * dt;
+      if (!e.osui && !p.suoja && osuu(p, e)) {
+        e.osui = true; p.elamat--; p.suoja = SUOJA;
+        tapahtui = p.elamat > 0 ? 'osuma' : 'loppu';
+      }
+      if (!e.osui && !e.laskettu && e.x + e.l < p.px - PEIKKO_L / 2) {
+        e.laskettu = true; p.pisteet++;
+        tapahtui = tapahtui || 'piste';
+      }
+    });
+    p.esteet = p.esteet.filter(function (e) { return e.x + e.l > -40; });
+    if (tapahtui === 'loppu') { p.ohi = true; }
+    return tapahtui;
+  }
+
+  var api = { uusiPeli: uusiPeli, hyppaa: hyppaa, askel: askel, vauhti: vauhti, osuu: osuu, ELAMAT: ELAMAT };
+  if (typeof module === 'object' && module.exports) { module.exports = api; return; }
+  if (typeof document === 'undefined') { juuri.Peikkojuoksu = api; return; }
+
+  // ── Yhteys sivuun: sivu antaa peikon kolme kuvaa ja oman ennätyksen, peli kertoo pisteet ──
+  // Ilman sivua (tiedosto avattu suoraan) peikon tilalla on vihreä möhkäle.
+  var KUVAT = {}, ENNATYS = 0;
+  function sivulle(tyyppi, n) {
+    if (parent !== window) { parent.postMessage({ peikkopeli: 1, tyyppi: tyyppi, n: n }, '*'); }
+  }
+  addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.source !== parent || !d || d.peikkopeli !== 1 || d.tyyppi !== 'peikko') { return; }
+    ENNATYS = +d.ennatys || 0;
+    Object.keys(d.kuvat || {}).forEach(function (nimi) {
+      var img = new Image();
+      img.onload = function () { KUVAT[nimi] = img; rasteroi(); };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(d.kuvat[nimi]);
+    });
+  });
+
+  // ── Piirto ──
+  var cv = document.getElementById('c'), g = cv.getContext('2d');
+  var DPR = Math.min(2, window.devicePixelRatio || 1), S = 1, WD = LEVEYS, HD = KORKEUS, MAA = 320;
+  var KUVA_K = 112, KUVA_L = KUVA_K * 348 / 280, JALAT = .95;   // peikon kuva: 348 x 280, jalat 95 % korkeudesta
+  var RASTERI = {};
+  var peli = null, vaihe = 'alku', loppuHetki = 0, edellinen = 0, uusiEnnatys = false;
+
+  function mitoita() {
+    var w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) { return; }
+    S = Math.min(w / LEVEYS, h / KORKEUS);
+    WD = w / S; HD = h / S; MAA = Math.round(HD * .8);
+    cv.width = Math.round(w * DPR); cv.height = Math.round(h * DPR);
+    rasteroi();
+  }
+  // Peikko piirretään kerran asentoa kohden lopullisessa koossa: terävä ja nopea
+  function rasteroi() {
+    Object.keys(KUVAT).forEach(function (nimi) {
+      var c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(KUVA_L * S * DPR)); c.height = Math.max(1, Math.round(KUVA_K * S * DPR));
+      c.getContext('2d').drawImage(KUVAT[nimi], 0, 0, c.width, c.height);
+      RASTERI[nimi] = c;
+    });
+  }
+  function px() { return Math.min(110, WD * .25); }
+
+  function kuusi(x, y, k, vari) {
+    g.fillStyle = vari;
+    g.beginPath(); g.moveTo(x, y - k); g.lineTo(x + k * .26, y - k * .45); g.lineTo(x + k * .14, y - k * .45);
+    g.lineTo(x + k * .34, y); g.lineTo(x - k * .34, y); g.lineTo(x - k * .14, y - k * .45); g.lineTo(x - k * .26, y - k * .45);
+    g.closePath(); g.fill();
+  }
+  function tausta(matka) {
+    var t = g.createLinearGradient(0, 0, 0, MAA);
+    t.addColorStop(0, '#cfe6dc'); t.addColorStop(1, '#f6efdf');
+    g.fillStyle = t; g.fillRect(0, 0, WD, MAA);
+
+    // Kaksi kuusirivistöä eri vauhdilla: kaukaiset hitaammin
+    var i, x, k;
+    for (i = -1; i < WD / 70 + 2; i++) {
+      x = i * 70 - (matka * .12) % 70; k = 70 + ((i + Math.floor(matka * .12 / 70)) * 37 % 5 + 5) % 5 * 9;
+      kuusi(x, MAA, k, '#a9cbb6');
+    }
+    for (i = -1; i < WD / 110 + 2; i++) {
+      x = i * 110 - (matka * .3) % 110; k = 96 + ((i + Math.floor(matka * .3 / 110)) * 53 % 4 + 4) % 4 * 14;
+      kuusi(x + 30, MAA, k, '#6f9f82');
+    }
+
+    g.fillStyle = '#3d6a35'; g.fillRect(0, MAA, WD, 10);
+    g.fillStyle = '#5b3d14'; g.fillRect(0, MAA + 10, WD, HD - MAA - 10);
+    g.fillStyle = '#4a3110';
+    for (i = -1; i < WD / 60 + 2; i++) {
+      x = i * 60 - matka % 60;
+      g.fillRect(x, MAA + 24 + (i & 1) * 16, 14, 4);
+    }
+  }
+  function este(e) {
+    var x = e.x, y = MAA;
+    if (e.laji === 'kivi') {
+      g.fillStyle = '#7c7671';
+      g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 2, y - e.k * 1.1, x + e.l * .45, y - e.k);
+      g.quadraticCurveTo(x + e.l, y - e.k * .9, x + e.l, y); g.closePath(); g.fill();
+      g.fillStyle = '#a6ad99'; g.fillRect(x + e.l * .3, y - e.k * .78, e.l * .28, 3);
+    } else if (e.laji === 'sieni') {
+      g.fillStyle = '#f3ead6'; g.fillRect(x + e.l * .36, y - e.k * .6, e.l * .28, e.k * .6);
+      g.fillStyle = '#c0392b';
+      g.beginPath(); g.moveTo(x, y - e.k * .5); g.quadraticCurveTo(x + e.l / 2, y - e.k * 1.35, x + e.l, y - e.k * .5); g.closePath(); g.fill();
+      g.fillStyle = '#fff';
+      g.beginPath(); g.arc(x + e.l * .32, y - e.k * .7, 2.4, 0, 7); g.arc(x + e.l * .66, y - e.k * .76, 2, 0, 7); g.fill();
+    } else {
+      g.strokeStyle = '#5b3d14'; g.lineWidth = 7; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(x + 3, y); g.quadraticCurveTo(x + e.l / 2, y - e.k * 2, x + e.l - 3, y); g.stroke();
+    }
+  }
+  function hahmo(asento, y, vilkku) {
+    var x = px(), r = RASTERI[asento] || RASTERI.perus;
+    g.globalAlpha = .22; g.fillStyle = '#000';
+    g.beginPath(); g.ellipse(x, MAA + 3, 26 - Math.min(12, y * .1), 5, 0, 0, 7); g.fill();
+    g.globalAlpha = vilkku ? .45 : 1;
+    if (r) {
+      g.drawImage(r, x - KUVA_L / 2, MAA - y - KUVA_K * JALAT, KUVA_L, KUVA_K);
+    } else {
+      g.fillStyle = '#2e7d32'; g.fillRect(x - 20, MAA - y - 60, 40, 60);
+      g.fillStyle = '#fff'; g.fillRect(x - 10, MAA - y - 46, 7, 7); g.fillRect(x + 4, MAA - y - 46, 7, 7);
+    }
+    g.globalAlpha = 1;
+  }
+  function luvut(p) {
+    g.textAlign = 'right'; g.textBaseline = 'alphabetic';
+    g.fillStyle = '#004d26'; g.font = '800 44px system-ui, -apple-system, Arial, sans-serif';
+    g.fillText(String(p.pisteet), WD - 14, 50);
+    g.font = '700 18px system-ui, -apple-system, Arial, sans-serif';
+    for (var i = 0; i < ELAMAT; i++) {
+      g.fillStyle = i < p.elamat ? '#c0392b' : 'rgba(0, 77, 38, .2)';
+      g.fillText('♥', WD - 14 - i * 20, 74);
+    }
+  }
+  function piirra(nyt) {
+    var p = peli || uusiPeli(px());
+    g.setTransform(S * DPR, 0, 0, S * DPR, 0, 0);
+    tausta(p.matka);
+    p.esteet.forEach(este);
+    var asento = vaihe === 'loppu' ? (uusiEnnatys ? 'tuuletus' : 'harmi') : p.suoja ? 'harmi' : 'perus';
+    var keinu = vaihe === 'peli' && p.y === 0 ? Math.abs(Math.sin(nyt * 9)) * 3 : 0;
+    hahmo(asento, p.y + keinu, vaihe !== 'loppu' && p.suoja > 0 && Math.floor(nyt * 12) % 2 === 0);
+    // Sivun sisällä pisteet näkyvät alussa ja lopussa sivun kortissa, joten omat luvut vain pelin aikana
+    if (vaihe === 'peli' || parent === window) { luvut(p); }
+  }
+  function ruutu(ms) {
+    var nyt = ms / 1000, dt = Math.min(.05, nyt - edellinen || 0);
+    edellinen = nyt;
+    if (vaihe === 'peli') {
+      var t = askel(peli, dt, WD, Math.random);
+      if (t === 'piste') { sivulle('pisteet', peli.pisteet); }
+      if (t === 'loppu') {
+        vaihe = 'loppu'; loppuHetki = nyt;
+        uusiEnnatys = peli.pisteet > ENNATYS;
+        ENNATYS = Math.max(ENNATYS, peli.pisteet);
+        sivulle('loppu', peli.pisteet);
+      }
+    }
+    piirra(nyt);
+    requestAnimationFrame(ruutu);
+  }
+
+  // ── Ohjaus: napautus, välilyönti tai nuoli ylös ──
+  function painallus() {
+    if (vaihe === 'peli') { hyppaa(peli); return; }
+    if (vaihe === 'loppu' && edellinen - loppuHetki < .6) { return; }   // ettei viimeinen hätähyppy aloita uutta peliä
+    peli = uusiPeli(px()); vaihe = 'peli';
+    sivulle('pisteet', 0);
+  }
+  cv.addEventListener('pointerdown', function (e) { e.preventDefault(); painallus(); });
+  addEventListener('keydown', function (e) {
+    if (e.key !== ' ' && e.key !== 'ArrowUp' && e.key !== 'Enter') { return; }
+    e.preventDefault();
+    if (!e.repeat) { painallus(); }
+  });
+  addEventListener('resize', mitoita);
+
+  mitoita();
+  requestAnimationFrame(ruutu);
+  sivulle('valmis');
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>

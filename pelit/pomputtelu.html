@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="fi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pomputtelu</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1326; }
+  #lava { position: relative; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #aani {
+    position: absolute; right: 8px; bottom: 8px; width: 40px; height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 50%; background: rgba(11, 18, 36, .72); border: 1px solid rgba(255, 238, 196, .14); color: #fff3d6; cursor: pointer;
+  }
+  #aani svg { width: 22px; height: 22px; }
+  #aani[aria-pressed="false"] .on, #aani[aria-pressed="true"] .off { display: none; }
+  #aani:focus-visible { outline: 2px solid #f1c95a; outline-offset: 2px; }
+</style>
+<div id="lava" role="group" aria-label="Pomputtelu: napauta tai paina välilyöntiä, kun pallo osuu jalkaan">
+  <canvas aria-hidden="true"></canvas><canvas aria-hidden="true"></canvas>
+  <button type="button" id="aani" aria-label="Äänet" title="Äänet" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h3l5-4v14l-5-4H4z" fill="currentColor"/><path class="on" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/><path class="off" d="M16 9l5 6M21 9l-5 6"/></svg></button>
+</div>
+<script>
+/* Vuorenpeikon luolassa (Edvard Grieg, Peer Gynt 1875; tekijänoikeusvapaa). Oma sovitus Web Audiolla nuoteista.
+   Isku k = pallon k:s kosketus = teeman k:s neljäsosa. Isku 0 on potku ilmaan, ensimmäinen kosketus on isku 1.
+   Tempo kiihtyy iskuittain kuten alkuperäinen: 80 BPM, kaksinkertainen 96 iskun (24 tahdin) kohdalla, katto 200.
+   Soittimet: näppäilty basso (pizz), fagottimainen ruoko ja kevyt jalkarumpu, joka soi pelaajan osumista.
+   Ei korkeita kohinoita: kaikki sahalaidat kulkevat alipäästön läpi. */
+(function (juuri) {
+  'use strict';
+
+  function bpm(k) { return Math.min(200, 80 * Math.pow(2, k / 96)); }
+  function kesto(k) { return 60 / bpm(k); }
+  var kertyma = [0];
+  // Iskun k aika sekunteina iskusta 0 (summa edellisten iskujen kestoista)
+  function aika(k) {
+    while (kertyma.length <= k) { kertyma.push(kertyma[kertyma.length - 1] + kesto(kertyma.length - 1)); }
+    return kertyma[k];
+  }
+  function aika8(s) { var k = s >> 1; return aika(k) + (s & 1) * kesto(k) / 2; }   // kahdeksasosa s
+
+  // Teema kahdeksasosina: [midi, pituus kahdeksasosina]. A = h-molli, B = sama dominantilla (Fis).
+  var A = [[47, 1], [49, 1], [50, 1], [52, 1], [54, 1], [50, 1], [54, 2],   // H Cis D E Fis D Fis
+    [53, 1], [49, 1], [53, 2], [52, 1], [48, 1], [52, 2],                  // Eis Cis Eis, E C E
+    [47, 1], [49, 1], [50, 1], [52, 1], [54, 1], [50, 1], [54, 1], [59, 1],
+    [57, 1], [54, 1], [50, 1], [54, 1], [57, 4]];                          // A Fis D Fis A
+  var B = [[54, 1], [56, 1], [58, 1], [59, 1], [61, 1], [58, 1], [61, 2],
+    [62, 1], [58, 1], [62, 2], [61, 1], [58, 1], [61, 2],
+    [54, 1], [56, 1], [58, 1], [59, 1], [61, 1], [58, 1], [61, 2],
+    [62, 1], [58, 1], [62, 2], [61, 4]];
+  function slotit(f) { var r = [], s = 0; f.forEach(function (n) { r[s] = n; s += n[1]; }); return r; }
+  var FRAASI = [slotit(A), slotit(A), slotit(B), slotit(A)];   // 4 tahdin fraasit, 32 kahdeksasosaa
+  var POHJA = [[35, 35, 35, 42], [35, 35, 35, 42], [42, 42, 42, 42], [35, 35, 35, 42]];   // urkupiste tahdeittain (H, Fis)
+
+  // Sovitus kasvaa fraasi fraasilta: basso yksin, fagotti mukaan, oktaavi ylös, lopuksi kolme oktaavia näppäilyä.
+  function sovitus(p) {
+    return { pizz: p < 3 ? [0] : p < 5 ? [0, 12] : [-12, 0, 12], fagotti: p < 1 ? null : p < 2 ? 0 : 12,
+      pohja: p >= 1, pohja2: p >= 3, voima: Math.min(1, .55 + .09 * p) };
+  }
+
+  function hz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+  function pizz(c, o, t, m, v) {
+    var f = hz(m), os = c.createOscillator(), su = c.createBiquadFilter(), g = c.createGain(), loppu = t + .5;
+    os.type = 'sawtooth'; os.frequency.value = f;
+    su.type = 'lowpass'; su.Q.value = 1.2;
+    su.frequency.setValueAtTime(Math.min(4000, f * 9), t); su.frequency.exponentialRampToValueAtTime(f * 1.5, t + .1);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .004); g.gain.exponentialRampToValueAtTime(.001, loppu);
+    os.connect(su); su.connect(g); g.connect(o); os.start(t); os.stop(loppu);
+  }
+  // Fagotti: kapea ruokomainen sahalaita, napakka alku. liuku = loppusävelen kerroin (harmistuksen valuva sävel).
+  function fagotti(c, o, t, m, kesto, v, liuku) {
+    var f = hz(m), os = c.createOscillator(), su = c.createBiquadFilter(), g = c.createGain(), loppu = t + kesto;
+    os.type = 'sawtooth'; os.frequency.setValueAtTime(f, t);
+    if (liuku) { os.frequency.setValueAtTime(f, t + kesto * .3); os.frequency.exponentialRampToValueAtTime(f * liuku, loppu); }
+    su.type = 'lowpass'; su.frequency.value = Math.min(1300, f * 4.5); su.Q.value = 4;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .016);
+    g.gain.linearRampToValueAtTime(v * .7, loppu - .02); g.gain.linearRampToValueAtTime(0, loppu);
+    os.connect(su); su.connect(g); g.connect(o); os.start(t); os.stop(loppu + .01);
+  }
+  var kohinat = new WeakMap();
+  function kohina(c) {
+    var b = kohinat.get(c);
+    if (!b) {
+      b = c.createBuffer(1, Math.round(c.sampleRate * .05), c.sampleRate);
+      var d = b.getChannelData(0); for (var i = 0; i < d.length; i++) { d[i] = Math.random() * 2 - 1; }
+      kohinat.set(c, b);
+    }
+    return b;
+  }
+  // Jalkarumpu = pallon kosketus: pehmeä matala tömähdys ja nahkapallon lyhyt napsahdus (keskitaajuus kuuluu
+  // puhelimen kaiuttimesta, matala rumpu ei).
+  function rumpu(c, o, t, v) {
+    var os = c.createOscillator(), g = c.createGain(), n = c.createBufferSource(), kp = c.createBiquadFilter(), g2 = c.createGain();
+    os.frequency.setValueAtTime(200, t); os.frequency.exponentialRampToValueAtTime(55, t + .12);
+    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + .24);
+    os.connect(g); g.connect(o); os.start(t); os.stop(t + .25);
+    n.buffer = kohina(c); kp.type = 'bandpass'; kp.frequency.value = 1000; kp.Q.value = 1.4;
+    g2.gain.setValueAtTime(v * .7, t); g2.gain.exponentialRampToValueAtTime(.001, t + .035);
+    n.connect(kp); kp.connect(g2); g2.connect(o); n.start(t); n.stop(t + .045);
+  }
+  // Pallo putosi: fagotti valuu kromaattisesti alas (teeman Fis, Eis, E) ja viimeinen sävel liukuu, basso tömähtää.
+  function harmi(c, o, t) {
+    [54, 53, 52].forEach(function (m, i) { fagotti(c, o, t + i * .19, m, .13, .32); });
+    fagotti(c, o, t + .57, 51, .85, .34, .62);
+    pizz(c, o, t + 1.5, 35, .5);
+  }
+  // Uusi oma ennätys: nouseva h-molli kolmisointu näppäillen ja fagotin pitkä H
+  function ennatys(c, o, t) {
+    [47, 50, 54, 59].forEach(function (m, i) { pizz(c, o, t + i * .11, m, .42); });
+    fagotti(c, o, t + .44, 59, .6, .26);
+  }
+
+  // Soittaja ajastaa kahdeksasosat ennakkoon (kutsutaan ruudunpiirrosta). alku = iskun 0 aika c-kellossa.
+  function soittaja(c, ulos, alku) {
+    var s = 0, vayla = c.createGain();
+    vayla.connect(ulos);
+    function slotti(s) {
+      var p = s >> 5, q = s & 31, n = FRAASI[p % 4][q], sv = sovitus(p), t = alku + aika8(s);
+      if (t < c.currentTime - .02) { return; }   // ääni heräsi myöhässä: ohitetut eivät tule ryppäänä
+      if ((q % 8 === 0 && sv.pohja) || (q % 8 === 4 && sv.pohja2)) { pizz(c, vayla, t, POHJA[p % 4][q >> 3], .5 * sv.voima); }
+      if (!n) { return; }
+      var pit = aika8(s + n[1]) - aika8(s);
+      sv.pizz.forEach(function (okt) { pizz(c, vayla, t, n[0] + okt, (okt < 0 ? .3 : .38) * sv.voima); });
+      if (sv.fagotti !== null) { fagotti(c, vayla, t, n[0] + sv.fagotti, pit * (n[1] > 1 ? .85 : .55), .2 * sv.voima); }
+    }
+    return {
+      ajasta: function (asti) { while (alku + aika8(s) < asti) { slotti(s++); } },
+      hiljenna: function (t) { vayla.gain.setTargetAtTime(0, t, .02); setTimeout(function () { vayla.disconnect(); }, 400); }
+    };
+  }
+
+  var api = { nimi: 'Vuorenpeikon luolassa', bpm: bpm, kesto: kesto, aika: aika, aika8: aika8, soittaja: soittaja,
+    rumpu: rumpu, harmi: harmi, ennatys: ennatys, FRAASI: FRAASI };
+  juuri.Musiikki = api;
+  if (typeof module === 'object' && module.exports) { module.exports = api; }
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+/* Pomputtelu: peikko pomputtelee palloa Tervaslammen kentällä Griegin tahdissa (musiikki yllä).
+   Pallon kosketus = teeman neljäsosa: napautus tai välilyönti, kun pallo osuu jalkaan. Tempo kiihtyy.
+
+   - Säännöt (ikkuna, arvioi, napauta, kulje) ovat puhtaita funktioita.
+   - aloita(a) on yksi pelikerta: logiikka ja ääni, ei piirtoa. ruutu(t) etenee ja palauttaa piirrettävän tilan.
+   - Loppuosa on näkymä: kenttä, peikko ja pallo canvasilla. Ennätykset ja kortit näyttää sivu, jonka sisällä peli on.
+   Kello on performance.now (napautuksen e.timeStamp samassa ajassa); ääni ajastetaan sen mukaan AudioContextin
+   kelloon (siirto), joten kuva ja ääni pysyvät tahdissa. */
+(function (juuri) {
+  'use strict';
+
+  // ── Säännöt ──
+  // Ajoitusikkuna sekunteina: ±120 ms alussa, tiukkenee ±85 ms:iin 58. kosketukseen mennessä
+  function ikkuna(k) { return Math.max(.085, .12 - .0006 * k); }
+  function arvioi(t, isku, ik) { var e = t - isku; return e < -ik ? 'aikaisin' : e > ik ? 'myohassa' : 'osuma'; }
+  // Peli: alku = iskun 0 (potku ilmaan) aika, aika(k) = iskun k aika alusta. k = seuraava odotettu kosketus.
+  function uusiPeli(alku, aika) { return { alku: alku, aika: aika, k: 1, osumat: 0, ohi: null }; }
+  function iskuAika(p, k) { return p.alku + p.aika(k); }
+  // Napautus hetkellä t: 'osuma', 'tupla' (juuri osutun iskun ikkunassa, ei rangaista) tai syy putoamiseen
+  function napauta(p, t) {
+    if (p.ohi) { return null; }
+    var r = arvioi(t, iskuAika(p, p.k), ikkuna(p.k));
+    if (r === 'osuma') { p.k++; p.osumat++; return r; }
+    if (arvioi(t, iskuAika(p, p.k - 1), ikkuna(p.k - 1)) === 'osuma') { return 'tupla'; }
+    p.ohi = { t: t, syy: r };
+    return r;
+  }
+  // Aika kuluu: pallo putoaa, jos odotetun iskun ikkuna meni ohi ilman napautusta
+  function kulje(p, t) {
+    if (!p.ohi && t > iskuAika(p, p.k) + ikkuna(p.k)) { p.ohi = { t: t, syy: 'myohassa' }; }
+    return !!p.ohi;
+  }
+
+  var api = { ikkuna: ikkuna, arvioi: arvioi, uusiPeli: uusiPeli, iskuAika: iskuAika, napauta: napauta, kulje: kulje };
+  if (typeof module === 'object' && module.exports) { module.exports = api; return; }
+  if (typeof document === 'undefined') { juuri.Pomputtelu = api; return; }
+
+  // ── Yhteys sivuun: sivu antaa peikon kolme kuvaa ja oman ennätyksen, peli kertoo kosketukset ──
+  // Ilman sivua (tiedosto avattu suoraan) peikon tilalla on vihreä möhkäle.
+  var KUVAT = {}, ENNATYS = 0, YKSIN = parent === window;
+  function sivulle(tyyppi, n) {
+    if (!YKSIN) { parent.postMessage({ peikkopeli: 1, tyyppi: tyyppi, n: n }, '*'); }
+  }
+
+  // ── Ääni: yksi AudioContext, luodaan vasta eleestä (iOS) ──
+  // Mykkänä kontekstia ei luoda lainkaan (peli käy ilman äänikelloa); mykistys kesken pelin vain hiljentää.
+  var A = { ctx: null, ulos: null, mykka: false };
+  function aaniHerata() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC || (A.mykka && !A.ctx)) { return A.ctx; }
+    if (!A.ctx) { A.ctx = new AC(); A.ulos = A.ctx.createGain(); A.ulos.connect(A.ctx.destination); }
+    if (A.ctx.state !== 'running' && !document.hidden) {
+      // iOS: hiljainen puskuri ja resume aktivoivan eleen sisällä (pointerup, touchend, keydown) avaavat äänen
+      var s = A.ctx.createBufferSource(); s.buffer = A.ctx.createBuffer(1, 1, A.ctx.sampleRate); s.connect(A.ctx.destination); s.start(0);
+      var r = A.ctx.resume(); if (r && r.catch) { r.catch(function () {}); }
+    }
+    return A.ctx;
+  }
+  function mykista(b) {
+    A.mykka = !!b;
+    if (A.ulos) { A.ulos.gain.setTargetAtTime(b ? 0 : 1, A.ctx.currentTime, .01); }
+    if (!b) { aaniHerata(); }   // napin painallus on ele
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (!A.ctx) { return; }
+    if (document.hidden) { A.ctx.suspend(); } else { A.ctx.resume(); }
+  });
+
+  // ── Pelikerta ──
+  // a = { musiikki, mitat: { dx, A, r } }. Mitat ovat maailman pikseleitä: dx = jalan etäisyys peikon keskeltä,
+  // A = korkein lento alun tempossa, r = pallon säde. Näkymä antaa napautukset (napautus(ts), ts = tapahtuman
+  // timeStamp sekunteina) ja kysyy joka ruudussa ruutu(t).
+  function aloita(a) {
+    var M = a.musiikki;
+    var liike = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var L = { dx: a.mitat.dx, A: a.mitat.A, r: a.mitat.r, lift: a.mitat.r / 3 };   // lift: pallo kosketuksessa jalan korkeudella
+    function jalka(k) { return (k % 2 ? -1 : 1) * L.dx; }   // isku 0 ja parilliset oikealla jalalla (pallon lepopaikka)
+    function korkeus(D) { return L.A * Math.pow(D / .75, 1.2); }
+
+    var ctx = null, paa = null, komp = null, soitin = null, siirto = 0;
+    function aanet() {
+      ctx = aaniHerata();
+      if (!ctx || paa) { return; }
+      paa = ctx.createGain(); paa.gain.value = .8;
+      komp = ctx.createDynamicsCompressor(); paa.connect(komp); komp.connect(A.ulos);
+    }
+    // Kello käy vasta, kun currentTime etenee: laite voi herätä kymmeniä millisekunteja resume():n jälkeen.
+    // getOutputTimestamp on luotettava vasta, kun ulostulo on alkanut (contextTime > 0); sitä ennen siirto heitti
+    // Chromessa jopa 35 ms (mitattu).
+    function soi() {
+      if (!ctx || ctx.state !== 'running' || !(ctx.currentTime > 0)) { return false; }
+      var o = ctx.getOutputTimestamp ? ctx.getOutputTimestamp() : null;
+      return (o && o.contextTime > 0 && o.performanceTime > 0) || ctx.currentTime > .5;
+    }
+    // Levolta (suspend) herätetty konteksti antaa hetken levon alkua edeltävän aikaleiman. Levon aikana ctx-kello
+    // seisoo, joten vanhasta aikaleimasta laskettu siirto siirsi musiikin poissaolon verran tulevaisuuteen.
+    // Vanha aikaleima ohitetaan.
+    function tuore(o) { return o && o.contextTime > 0 && o.performanceTime > 0 && Math.abs(performance.now() - o.performanceTime) < 250; }
+    // siirto = ctx-aika, joka kuuluu performance-hetkellä 0 (ulostulon viive mukana)
+    function mittaaSiirto() {
+      var o = ctx.getOutputTimestamp ? ctx.getOutputTimestamp() : null;
+      siirto = tuore(o) ? o.contextTime - o.performanceTime / 1000 : ctx.currentTime - performance.now() / 1000 - (ctx.outputLatency || ctx.baseLatency || 0);
+    }
+    function ctxAika(t) { return Math.max(ctx.currentTime, t + siirto); }
+
+    var tila = 'valmis', peli = null, lento = null, vanha = null, osuma = { t: -9, puoli: 1 }, fys = null, loppuu = 0, kuva = 'perus';
+    var herasi = 0;
+    function lennossa(t) { return t < lento.t0 && vanha ? vanha : lento; }
+    function kohta(F, t) {
+      var u = (t - F.t0) / (F.t1 - F.t0);
+      return { x: F.x0 + (F.x1 - F.x0) * Math.min(1, u), h: Math.max(-L.lift, F.h0 * (1 - u) + 4 * F.A * u * (1 - u)) };
+    }
+    // Napautus: ääni herätetään eleestä, ja potku odottaa kellon käynnistymistä (enintään 0,5 s), jotta teeman
+    // ensimmäinen H soi potkun kanssa
+    function uusi(t) {
+      aanet();
+      tila = 'heraa'; herasi = t; kuva = 'perus'; fys = null; lento = null;
+    }
+    function aloitaPeli(t) {
+      tila = 'peli'; fys = null; vanha = null; soitin = null;
+      peli = uusiPeli(t + .05, M.aika);
+      var D = M.aika(1);
+      lento = { t0: peli.alku, t1: iskuAika(peli, 1), x0: jalka(0), x1: jalka(1), h0: -L.lift, A: korkeus(D) };
+      osuma = { t: peli.alku, puoli: 1 };
+    }
+    function kosketus(tap) {
+      var k = peli.k - 1, isku = iskuAika(peli, k), tc = Math.max(tap, isku), F = lennossa(tc), p = kohta(F, tc), t1 = iskuAika(peli, k + 1);
+      vanha = F; lento = { t0: tc, t1: t1, x0: p.x, x1: jalka(k + 1), h0: tc > isku ? p.h : 0, A: korkeus(t1 - isku) };
+      osuma = { t: tc, puoli: p.x >= 0 ? 1 : -1 };
+      if (soitin) { M.rumpu(ctx, paa, ctxAika(tc), k % 4 === 0 ? .9 : .6); }
+    }
+    function putoa(t) {
+      tila = 'putoaa';
+      var F = lennossa(t), p = kohta(F, t), p0 = kohta(F, t - .02), D = F.t1 - F.t0;
+      fys = { x: p.x, h: p.h, vx: 0, vh: (p.h - p0.h) / .02, g: 8 * F.A / (D * D), t: t, pomput: 0 };
+      if (peli.ohi.syy === 'aikaisin') { osuma = { t: t, puoli: jalka(peli.k) >= 0 ? 1 : -1 }; }   // potku ilmaan
+      kuva = 'harmi';
+      if (soitin) { soitin.hiljenna(ctx.currentTime); M.harmi(ctx, paa, ctx.currentTime + .03); }
+      loppuu = t + 1.7;
+    }
+    function lopetaPeli(t) {
+      tila = 'loppu';
+      if (peli.osumat > ENNATYS) {
+        ENNATYS = peli.osumat; kuva = 'tuuletus';
+        if (soi()) { M.ennatys(ctx, paa, ctx.currentTime + .05); }
+      }
+      loppuu = t + .6;   // tahdissa napauttava ei aloita heti uutta peliä vahingossa
+    }
+    // Pudonnut pallo pomppii ja vierii (mitat suhteessa lentokorkeuteen)
+    function fysiikka(t) {
+      var dt = Math.min(.05, t - fys.t); fys.t = t;
+      fys.vh -= fys.g * dt; fys.h += fys.vh * dt; fys.x += fys.vx * dt;
+      if (fys.h < -L.lift) {
+        fys.h = -L.lift;
+        if (fys.vh < -.26 * L.A) {
+          if (soi() && fys.pomput < 4) { M.rumpu(ctx, paa, ctx.currentTime, Math.min(.35, -fys.vh / (8.7 * L.A))); }
+          fys.vh = -fys.vh * .42; fys.pomput++;
+          if (!fys.vx) { fys.vx = (fys.x >= 0 ? 1 : -1) * .38 * L.A; }
+        } else { fys.vh = 0; fys.vx *= Math.pow(.2, dt); }
+      }
+    }
+
+    // Yksi ruutu: logiikka etenee ja palauttaa piirrettävän tilan. Pallo: x peikon keskeltä, y maasta (negatiivinen =
+    // ylös), kulma. Rengas: seuraavan kosketuksen jalka ja u (1 = juuri potkaistu, 0 = nyt), sulkeutuu iskuun.
+    function ruutu(t) {
+      if (tila === 'heraa' && (soi() || !ctx || t - herasi > .5)) { aloitaPeli(t); }
+      if (tila === 'peli') {
+        if (soi()) {
+          if (!soitin) { mittaaSiirto(); soitin = M.soittaja(ctx, paa, peli.alku + siirto); }
+          soitin.ajasta(ctx.currentTime + .3);
+        }
+        if (kulje(peli, t)) { putoa(t); }
+      } else if (tila === 'putoaa') {
+        fysiikka(t);
+        if (t > loppuu) { lopetaPeli(t); }
+      }
+      var b = tila === 'valmis' || tila === 'heraa' || !lento ? { x: jalka(0), h: -L.lift } : fys ? { x: fys.x, h: fys.h } : kohta(lennossa(t), t);
+      var dt = t - osuma.t, hyppy = 0, kallistus = 0, kaynnissa = tila === 'peli' || tila === 'putoaa';
+      if (liike && dt >= 0 && dt < .22 && tila !== 'valmis') { var u = dt / .22; hyppy = .04 * L.A * Math.sin(Math.PI * u); kallistus = osuma.puoli * .07 * (1 - u); }
+      return {
+        vaihe: tila, osumat: peli ? peli.osumat : 0, luku: kaynnissa, asento: kuva, hyppy: hyppy, kallistus: kallistus,
+        pop: liike && tila === 'peli' ? 1 + .22 * Math.max(0, 1 - dt / .14) : 1,
+        pallo: { x: b.x, y: -L.r - L.lift - b.h, kulma: liike && lento ? (fys ? fys.x / L.r : (t - lento.t0) * 7 * (lento.x1 >= lento.x0 ? 1 : -1)) : 0 },
+        varjo: 1 + Math.max(0, b.h) / L.A * 1.6,
+        rengas: tila === 'peli' && b.h > -L.lift ? { x: jalka(peli.k), u: Math.max(0, Math.min(1, (lento.t1 - t) / (lento.t1 - lento.t0))) } : null,
+        // liikkuu = näkymän pitää piirtää joka ruutu (pallo lentää, pomppii tai peikko hypähtää)
+        liikkuu: kaynnissa || tila === 'heraa' || (liike && dt < .3)
+      };
+    }
+
+    function napautus(ts) {
+      aanet();
+      var n = performance.now() / 1000, t = Math.abs(ts - n) < 1 ? ts : n;   // vanha selain: timeStamp eri kellossa
+      if (tila === 'valmis' || (tila === 'loppu' && t > loppuu)) { uusi(t); return; }
+      if (tila !== 'peli') { return; }
+      var r = napauta(peli, t);
+      if (r === 'osuma') { kosketus(t); } else if (r && r !== 'tupla') { putoa(t); }
+    }
+
+    return {
+      napautus: napautus,
+      // iOS Safari: kosketuksen pointerdown ei ole aktivoiva ele, joten näkymä kutsuu tätä myös pointerupissa ja touchendissä
+      herata: aanet,
+      ruutu: ruutu
+    };
+  }
+
+  // ── Näkymä: iltapeli Tervaslammen kentällä valonheittimien alla ──
+  // Kaikki piirretään koodilla (ei kuvia). Kenttä on keskiperspektiivissä: peikko seisoo keskipisteellä, horisontissa
+  // metsän siluetti hämärää taivasta vasten, valomastot kentän sivuilla. Valo on vain siellä, missä peli on: keskellä
+  // valaistu nurmi, reunat hämärässä. Maailman yksikkö on maailman pikseli (Z ruudun pikseliä syvyydellä 1), ja maan
+  // piste (x, z) näkyy syvyydellä d = 1 + z / DC (z kasvaa poispäin katsojasta).
+  var PEIKKO_S = 110, PALLO_R = 7;   // peikon kuvan leveys ja pallon säde maailman pikseleinä
+  var LITISTYS = .45;   // maan ympyrä peikon kohdalla ruudulla (korkeus / leveys); kameran etäisyys DC lasketaan tästä
+  var KENTTA = { lev: 150, kauka: 300 }, METSA = 70;   // kentän puolileveys, kaukaisen päätyrajan etäisyys keskipisteestä, metsä päädyn takana
+  var MASTOT = [[-160, 330], [160, 330]], MASTO_K = 150;   // valomastot (x, z) kentän kaukaisissa kulmissa ja korkeus
+  var LYONTI_MS = 320;
+  function kangas(w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+  // Pehmeä varjo: tumma ellipsi, joka häipyy reunoille (piirretään venytettynä)
+  var VARJO = null;
+  function varjokuva() {
+    if (VARJO) { return VARJO; }
+    var c = kangas(64, 64), x = c.getContext('2d'), r = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    r.addColorStop(0, 'rgba(4,8,22,.85)'); r.addColorStop(.5, 'rgba(4,8,22,.5)'); r.addColorStop(1, 'rgba(4,8,22,0)');
+    x.fillStyle = r; x.fillRect(0, 0, 64, 64);
+    return (VARJO = c);
+  }
+  // Futispallo laitepikseleinä (säde r): [kuvio, joka pyörii, ja valo ylhäältä, joka ei pyöri]
+  function pallokuva(r) {
+    var n = Math.ceil(2 * r + 4), m = n / 2, c = kangas(n, n), v = kangas(n, n), x = c.getContext('2d'), y = v.getContext('2d'), i;
+    function kulmio(cx, cy, s, a) {   // täytetty viisikulmio, palauttaa kärjet
+      var o = [];
+      for (i = 0; i < 5; i++) { o.push([cx + s * Math.cos(a + i * 1.2566), cy + s * Math.sin(a + i * 1.2566)]); }
+      x.beginPath(); o.forEach(function (q) { x.lineTo(q[0], q[1]); }); x.closePath(); x.fill();
+      return o;
+    }
+    x.translate(m, m); x.beginPath(); x.arc(0, 0, r, 0, 7); x.fillStyle = '#f7f6ef'; x.fill();
+    x.save(); x.clip(); x.fillStyle = x.strokeStyle = '#1e2330'; x.lineWidth = Math.max(1, r * .06); x.lineCap = 'round';
+    // Keskellä viisikulmio ja kärkien suunnassa reunoilla viisi. Sauma kärjestä reunan viisikulmion kärkeen ja jänne
+    // naapurien välillä rajaavat kuusikulmiot.
+    function lahin(o, q) { return o.slice().sort(function (a, b) { return Math.hypot(a[0] - q[0], a[1] - q[1]) - Math.hypot(b[0] - q[0], b[1] - q[1]); })[0]; }
+    var keski = kulmio(0, 0, r * .3, -Math.PI / 2), reuna = [], k, b;
+    for (k = 0; k < 5; k++) { b = -Math.PI / 2 + k * 1.2566; reuna.push(kulmio(r * .96 * Math.cos(b), r * .96 * Math.sin(b), r * .31, b + Math.PI)); }
+    x.beginPath();
+    for (k = 0; k < 5; k++) {
+      var q = reuna[k][0], mm = -Math.PI / 2 + (k + .5) * 1.2566, rm = [r * .9 * Math.cos(mm), r * .9 * Math.sin(mm)], p0 = lahin(reuna[k], rm), p1 = lahin(reuna[(k + 1) % 5], rm);
+      x.moveTo(keski[k][0], keski[k][1]); x.lineTo(q[0], q[1]);
+      x.moveTo(p0[0], p0[1]); x.lineTo(p1[0], p1[1]);
+    }
+    x.stroke();
+    x.restore(); x.beginPath(); x.arc(0, 0, r - x.lineWidth / 2, 0, 7); x.stroke();
+    y.translate(m, m); y.beginPath(); y.arc(0, 0, r, 0, 7); y.clip(); y.fillStyle = 'rgba(16,26,58,.26)'; y.fillRect(-m, -m, n, n);
+    y.globalCompositeOperation = 'destination-out'; y.fillStyle = '#000'; y.beginPath(); y.arc(-r * .22, -r * .34, r * 1.02, 0, 7); y.fill();
+    return [c, v];
+  }
+
+  var DPR = Math.min(2, window.devicePixelRatio || 1), LIIKE = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Kaksi kerrosta: tausta piirretään kerran, päällä olevaan joka ruudussa vain liikkuvat
+  var lava = document.getElementById('lava'), tausta = lava.querySelectorAll('canvas')[0], cv = lava.querySelectorAll('canvas')[1], g = cv.getContext('2d');
+  var aaniNappi = document.getElementById('aani');
+  var PK = null, YH = 0, DC = 1, lyonti = { t: -9, x: 0, y: 0, n: 0 }, W = 0, H = 0, Z = 1, X0 = 0, Y0 = 0, luku = 0, valmis = false, asennot = {}, L = null, peli = null, raf = 0, vaihe = '', kerrottu = 0;
+
+  // Mitoitus: kenttä täyttää kapean ruudun leveyden, matalalla lento mahtuu jalkojen ja kosketusluvun väliin.
+  // Pystyruudulla peikko isompana ja alempana, ettei etualalle jää tyhjää nurmea.
+  function mitoita(w, h) {
+    W = w; H = h;
+    Z = Math.max(1.4, Math.min(3, W / 150, H / 220));
+    X0 = W / 2; Y0 = Math.round(H * (H > W ? .8 : .74)); luku = Math.round(Math.min(84, H * .13));
+    YH = Math.round(H * .3); DC = (Y0 - YH) / (Z * LITISTYS);
+    cv.width = tausta.width = Math.round(W * DPR); cv.height = tausta.height = Math.round(H * DPR);
+    if (!L) {   // pelin mitat kerran: lento ei muutu kesken, vaikka ikkunan koko muuttuisi
+      L = { dx: Math.max(6, .145 * PEIKKO_S), r: PALLO_R, A: Math.max(30, Math.min(90, (Y0 - luku - 24) / Z - 2.4 * PALLO_R - 4)) };
+    }
+    PK = pallokuva(L.r * Z * DPR);
+    piirraTausta(); valmis = true;
+  }
+  function maa(x, z) { var d = 1 + z / DC; return [X0 + Z * x / d, YH + (Y0 - YH) / d]; }   // maan piste ruudulle
+  // Kaikki paikallaan pysyvä kerran taustakerrokseen: taivas, metsä, kenttä, valomastot, valo ja peikon varjot
+  function piirraTausta() {
+    var c = tausta.getContext('2d'), F = KENTTA, zb = Math.max(-.9 * DC, ((Y0 - YH) / (H - YH) - 1) * DC), i, j, x;
+    c.setTransform(DPR, 0, 0, DPR, 0, 0);
+    function monikulmio(pts) {   // maan pisteet
+      c.beginPath();
+      pts.forEach(function (p) { var s = maa(p[0], Math.max(zb, p[1])); c.lineTo(s[0], s[1]); });
+      c.closePath(); c.fill();
+    }
+    function viiva(pts) {   // kalkkiviiva maassa: leveys pienenee syvyyden mukana
+      for (var j = 1; j < pts.length; j++) {
+        var p = pts[j - 1], q = pts[j], dx = q[0] - p[0], dz = q[1] - p[1], l = Math.sqrt(dx * dx + dz * dz) || 1, nx = -dz / l * 1.3, nz = dx / l * 1.3;
+        monikulmio([[p[0] + nx, p[1] + nz], [q[0] + nx, q[1] + nz], [q[0] - nx, q[1] - nz], [p[0] - nx, p[1] - nz]]);
+      }
+    }
+    function kaari(cx, cz, r, a0, a1) { var o = []; for (var j = 0; j <= 40; j++) { var a = a0 + (a1 - a0) * j / 40; o.push([cx + r * Math.cos(a), cz + r * Math.sin(a)]); } return o; }
+    // Taivas: syvä sininen hämärä, vaalenee metsän rajaa kohti
+    var yM = maa(0, F.kauka + METSA)[1], t = c.createLinearGradient(0, 0, 0, yM);
+    t.addColorStop(0, '#0b1326'); t.addColorStop(1, '#2e4569');
+    c.fillStyle = t; c.fillRect(0, 0, W, yM + 1);
+    var sie = 11;
+    function rnd() { sie = sie * 16807 % 2147483647; return sie / 2147483647; }
+    // Vuoreksen kerrostalot metsän takana rinteessä: siluetit ja harvat valaistut ikkunat
+    var zt = F.kauka + METSA + 420, yt = maa(0, zt)[1], st = Z / (1 + zt / DC);
+    [[-118, 30, 50], [-86, 22, 38], [64, 34, 56], [100, 24, 44]].forEach(function (k) {
+      var x0 = X0 + k[0] * st * 1.6, w = k[1] * st * 1.6, h = k[2] * st * 1.6;
+      c.fillStyle = '#213354'; c.fillRect(x0, yt - h, w, h + 20 * st);
+      for (var iy = yt - h + 5 * st; iy < yt - 4 * st; iy += 8 * st) {
+        for (var ix = x0 + 4 * st; ix < x0 + w - 5 * st; ix += 8 * st) {
+          if (rnd() < .13) { c.fillStyle = 'rgba(255,214,150,' + (.3 + rnd() * .2).toFixed(2) + ')'; c.fillRect(ix, iy, 3 * st, 3.4 * st); }
+        }
+      }
+    });
+    // Metsä kentän takana: kaksi kuusisiluettia perspektiivissä, takimmainen sinertävämpi
+    [['#1b2a45', F.kauka + METSA + 160], ['#0b1322', F.kauka + METSA]].forEach(function (k) {
+      var y0 = maa(0, k[1])[1], sk = Z / (1 + k[1] / DC);
+      c.fillStyle = k[0]; c.fillRect(0, y0 - 18 * sk, W, H - y0 + 18 * sk);
+      for (x = -8 + rnd() * 10; x < W + 10; x += (7 + rnd() * 11) * sk) {
+        var kk = (40 + rnd() * 55) * sk, hw = kk * (.19 + rnd() * .06);
+        c.beginPath();
+        for (j = 0; j < 4; j++) { var yb = y0 - kk * j * .22, ya = y0 - kk * (.42 + j * .19), ww = hw * (1 - j * .22); c.moveTo(x - ww, yb + 1); c.lineTo(x, ya); c.lineTo(x + ww, yb + 1); }
+        c.fill();
+      }
+    });
+    // Nurmi: kentän ulkopuoli tummempi, kentällä leikkuuraidat poikittain
+    c.fillStyle = '#3d6a35'; c.fillRect(0, yM, W, H - yM);
+    for (i = -14; i * 42 < F.kauka; i++) {
+      if ((i + 1) * 42 < zb) { continue; }
+      c.fillStyle = i & 1 ? '#5f9d48' : '#56933f';
+      monikulmio([[-F.lev, i * 42], [F.lev, i * 42], [F.lev, Math.min(F.kauka, i * 42 + 42)], [-F.lev, Math.min(F.kauka, i * 42 + 42)]]);
+    }
+    c.fillStyle = '#eef0e2';
+    viiva([[-F.lev, zb], [-F.lev, F.kauka], [F.lev, F.kauka], [F.lev, zb]]);
+    viiva([[-F.lev, 0], [F.lev, 0]]); viiva(kaari(0, 0, 46, 0, 6.3));
+    viiva([[-82, F.kauka], [-82, F.kauka - 84], [82, F.kauka - 84], [82, F.kauka]]); viiva([[-36, F.kauka], [-36, F.kauka - 28], [36, F.kauka - 28], [36, F.kauka]]);
+    viiva(kaari(0, F.kauka - 60, 46, -2.215, -.927));
+    // Kaukainen maali: tolpat, rima ja verkko
+    var m0 = maa(-22, F.kauka), m1 = maa(22, F.kauka), mt = maa(-22, F.kauka + 10), s = Z / (1 + F.kauka / DC), mh = 16 * s;
+    c.fillStyle = 'rgba(225,232,240,.28)';
+    c.fillRect(mt[0], mt[1] - mh * .8, m1[0] - m0[0] - 2 * (mt[0] - m0[0]), mh * .8 + (m0[1] - mt[1]));
+    c.strokeStyle = '#f2f2ea'; c.lineWidth = Math.max(1, 1.6 * s); c.lineJoin = 'round';
+    c.beginPath(); c.moveTo(m0[0], m0[1]); c.lineTo(m0[0], m0[1] - mh); c.lineTo(m1[0], m1[1] - mh); c.lineTo(m1[0], m1[1]); c.stroke();
+    // Hämärä: valo keskellä peikon ympärillä, reunat, etuala ja kaukainen nurmi tummuvat sinertäviksi (multiply)
+    c.save(); c.beginPath(); c.rect(0, yM, W, H - yM); c.clip(); c.globalCompositeOperation = 'multiply';
+    var rr = Math.max(W * .75, (H - yM) * .95), gr = c.createRadialGradient(0, 0, 0, 0, 0, rr);
+    gr.addColorStop(0, '#fff9ec'); gr.addColorStop(.3, '#f0e9d8'); gr.addColorStop(.7, '#7d88a6'); gr.addColorStop(1, '#3a4464');
+    c.translate(X0, Y0 - L.A * Z * .2); c.scale(1, .72); c.fillStyle = gr; c.fillRect(-rr, -rr * 2, rr * 2, rr * 4); c.restore();
+    // Valomastot: pylväs, lamppurivit ja pieni valokehä (screen). Kapealla ruudulla mastot tulevat sisemmäs, jotta
+    // lamput mahtuvat kuvaan.
+    var mx = Math.min(MASTOT[1][0], (W / 2 - 24) * (1 + MASTOT[1][1] / DC) / Z), mastot = [[-mx, MASTOT[0][1]], [mx, MASTOT[1][1]]];
+    mastot.forEach(function (mm) {
+      var b = maa(mm[0], mm[1]), sk = Z / (1 + mm[1] / DC), top = b[1] - MASTO_K * sk, lw = 24 * sk, lh = 10 * sk, hr = lw * 1.6;
+      c.strokeStyle = '#080d18'; c.lineWidth = Math.max(1.2, 2.4 * sk);
+      c.beginPath(); c.moveTo(b[0], b[1]); c.lineTo(b[0], top + lh / 2); c.stroke();
+      c.save(); c.globalCompositeOperation = 'screen';
+      var hg = c.createRadialGradient(b[0], top, 0, b[0], top, hr);
+      hg.addColorStop(0, 'rgba(255,238,200,.42)'); hg.addColorStop(.4, 'rgba(255,238,200,.12)'); hg.addColorStop(1, 'rgba(255,238,200,0)');
+      c.fillStyle = hg; c.fillRect(b[0] - hr, top - hr, hr * 2, hr * 2); c.restore();
+      c.fillStyle = '#080d18'; c.fillRect(b[0] - lw / 2 - sk, top - lh / 2 - sk, lw + 2 * sk, lh + 2 * sk);
+      c.fillStyle = '#fff6df';
+      for (i = 0; i < 4; i++) { for (j = 0; j < 2; j++) { c.fillRect(b[0] - lw / 2 + i * lw / 4 + sk * .7, top - lh / 2 + j * lh / 2 + sk * .7, lw / 4 - 1.4 * sk, lh / 2 - 1.4 * sk); } }
+    });
+    // Peikon kohdalla vaaleampi valokeila nurmella (vihreä peikko erottuu), sitten varjot: tumma alla ja haalea vana
+    // jokaisesta mastosta katsojaa kohti
+    var V = varjokuva(), pw = PEIKKO_S * .44;
+    c.setTransform(DPR * Z, 0, 0, DPR * Z, X0 * DPR, Y0 * DPR);
+    var kr = pw * 1.5, kg = c.createRadialGradient(0, 0, 0, 0, 0, kr);
+    kg.addColorStop(0, 'rgba(255,246,214,.34)'); kg.addColorStop(.6, 'rgba(255,246,214,.16)'); kg.addColorStop(1, 'rgba(255,246,214,0)');
+    c.save(); c.globalCompositeOperation = 'screen'; c.scale(1, LITISTYS); c.fillStyle = kg; c.fillRect(-kr, -kr, kr * 2, kr * 2); c.restore();
+    mastot.forEach(function (mm) {
+      c.save(); c.rotate(Math.atan2(mm[1] * LITISTYS, -mm[0])); c.globalAlpha = mm[1] > 200 ? .26 : .16;
+      c.drawImage(V, -pw * .15, -pw * .2, pw * (mm[1] > 200 ? 1.15 : .8), pw * .4); c.restore();
+    });
+    c.globalAlpha = .9; c.drawImage(V, -pw / 2, -pw * .19, pw, pw * .38); c.globalAlpha = 1;
+  }
+  // Peikko rasteroidaan kerran asentoa kohden lopullisessa koossa (terävä): perus, harmi ja tuuletus
+  function rasteroi() {
+    if (!valmis) { return; }
+    Object.keys(KUVAT).forEach(function (nimi) {
+      var w = PEIKKO_S * Z, h = w * 280 / 348, c = kangas(Math.round(w * DPR), Math.round(h * DPR));
+      c.getContext('2d').drawImage(KUVAT[nimi], 0, 0, c.width, c.height);
+      asennot[nimi] = { c: c, w: w / Z, h: h / Z };
+    });
+    herata();
+  }
+  addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.source !== parent || !d || d.peikkopeli !== 1 || d.tyyppi !== 'peikko') { return; }
+    ENNATYS = +d.ennatys || 0;
+    Object.keys(d.kuvat || {}).forEach(function (nimi) {
+      var img = new Image();
+      img.onload = function () { KUVAT[nimi] = img; rasteroi(); };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(d.kuvat[nimi]);
+    });
+  });
+
+  // ── Piirto: joka ruudussa rengas, varjot, peikko, pallo ja kosketusluku taustan päälle ──
+  // Rengas maassa: ajoitus (sulkeutuu kosketukseen) ja lyönnin valorengas (laajenee jalasta ja häipyy)
+  function rengas(x, rx, a) {
+    g.beginPath(); g.ellipse(x, 1, rx, rx * LITISTYS, 0, 0, Math.PI * 2);
+    g.strokeStyle = 'rgba(6,12,30,' + (.4 * a).toFixed(2) + ')'; g.lineWidth = 5 / Z; g.stroke();
+    g.strokeStyle = 'rgba(255,241,200,' + a.toFixed(2) + ')'; g.lineWidth = 2.6 / Z; g.stroke();
+  }
+  function piirra(k, t) {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.setTransform(DPR * Z, 0, 0, DPR * Z, X0 * DPR, Y0 * DPR);
+    var maa = 1, x = k ? k.pallo.x : L.dx, py = k ? k.pallo.y : -L.r - L.r / 3, bh = Math.max(0, -py - L.r * 4 / 3);
+    if (k && k.rengas) { rengas(k.rengas.x, L.r * 1.5 * (1 + 1.2 * k.rengas.u), .55 + .45 * (1 - k.rengas.u)); }
+    var lu = (t - lyonti.t) / LYONTI_MS;
+    if (LIIKE && lu >= 0 && lu < 1) { rengas(lyonti.x, L.r * (1.3 + 2.4 * lu), .9 * (1 - lu) * (1 - lu)); }
+    // Pallon varjot: yksi alla, kaksi haaleaa sivuille (valo takaa vasemmalta ja oikealta), kauempana ylempänä
+    var V = varjokuva(), vk = k ? k.varjo : 1, w = 2.5 * L.r * vk;
+    g.globalAlpha = .75 / vk; g.drawImage(V, x - w / 2, maa - w * .2, w, w * .4);
+    g.globalAlpha = .3 / vk; g.drawImage(V, x - w / 2 - bh * .45, maa + bh * .2 - w * .2, w, w * .4); g.drawImage(V, x - w / 2 + bh * .45, maa + bh * .2 - w * .2, w, w * .4);
+    g.globalAlpha = 1;
+    var R = (k && k.asento !== 'perus' && asennot[k.asento]) || asennot.perus;
+    g.save(); g.translate(0, -(k ? k.hyppy : 0)); g.rotate(k ? k.kallistus : 0);
+    if (R) {
+      g.drawImage(R.c, -R.w / 2, -R.h * .95, R.w, R.h);
+    } else if (YKSIN) {
+      g.fillStyle = '#2e7d32'; g.fillRect(-20, -60, 40, 60);
+      g.fillStyle = '#fff'; g.fillRect(-10, -46, 7, 7); g.fillRect(4, -46, 7, 7);
+    }
+    g.restore();
+    // Osuma: neljä lyhyttä viivaa lentää jalasta ylös ja lyhenee
+    var ou = LIIKE ? 1 - (t - lyonti.t) / 140 : 0;
+    if (ou > 0 && ou <= 1) {
+      var d0 = L.r * (1.6 + .8 * (1 - ou)), pit = L.r * 1.1 * ou, fy = maa + lyonti.y;   // viuhka pallon ympärillä osumakohdassa
+      g.lineCap = 'round';
+      [-2.6, -2, -1.15, -.55].forEach(function (a) {
+        var cx = Math.cos(a), sy = Math.sin(a);
+        g.beginPath(); g.moveTo(lyonti.x + cx * d0, fy + sy * d0); g.lineTo(lyonti.x + cx * (d0 + pit), fy + sy * (d0 + pit));
+        g.strokeStyle = 'rgba(6,12,30,.55)'; g.lineWidth = 4.4 / Z; g.stroke(); g.strokeStyle = '#fff6dd'; g.lineWidth = 2.4 / Z; g.stroke();
+      });
+    }
+    if (PK) {
+      var s = PK[0].width / (Z * DPR);
+      g.save(); g.translate(x, maa + py); g.rotate(k ? k.pallo.kulma : 0); g.drawImage(PK[0], -s / 2, -s / 2, s, s); g.restore();
+      g.drawImage(PK[1], x - s / 2, maa + py - s / 2, s, s);
+    }
+    // Kosketusluku taivaalla oikeassa yläkulmassa (vasemmalla on sivun ennätyslaatta), pieni pomppu osumasta.
+    // Sivun sisällä lopputulos näkyy sivun kortissa, joten luku vain pelin aikana.
+    if (k && (k.luku || (YKSIN && k.vaihe === 'loppu'))) {
+      g.setTransform(DPR, 0, 0, DPR, 0, 0);
+      g.font = '800 ' + luku + 'px system-ui, -apple-system, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      var lw = g.measureText(k.osumat).width / 2;
+      g.translate(W - 14 - lw, 10 + luku / 2); g.scale(k.pop, k.pop);
+      g.fillStyle = 'rgba(3,6,16,.5)'; g.fillText(k.osumat, 0, luku * .045); g.fillStyle = '#fff3d6'; g.fillText(k.osumat, 0, 0);
+    }
+  }
+  function kehys(t) {
+    raf = 0;
+    if (!valmis) { return; }
+    if (!peli) { piirra(null, t); return; }
+    var k = peli.ruutu(t / 1000);
+    if (k.vaihe !== vaihe) {
+      vaihe = k.vaihe;
+      if (vaihe === 'heraa') { lyonti.n = 0; kerrottu = 0; sivulle('pisteet', 0); }   // kierros alkaa
+      if (vaihe === 'loppu') { sivulle('loppu', k.osumat); }
+    }
+    if (k.osumat > kerrottu) { kerrottu = k.osumat; sivulle('pisteet', k.osumat); }
+    if (k.vaihe === 'peli' && k.osumat > lyonti.n) { lyonti = { t: t, x: k.pallo.x, y: k.pallo.y, n: k.osumat }; }   // valorengas jalasta
+    piirra(k, t);
+    if (k.liikkuu) { herata(); }
+  }
+  function herata() { if (!raf) { raf = requestAnimationFrame(kehys); } }
+
+  // ── Syöte: napautus missä tahansa lavalla (pointerdown, aika timeStampista), välilyönti tai Enter ──
+  function napautus(e) { if (peli) { peli.napautus(e.timeStamp / 1000); herata(); } }
+  function aani() { if (peli) { peli.herata(); } }   // iOS: ääni herää vasta pointerupissa tai touchendissä
+  lava.addEventListener('pointerdown', function (e) {
+    if (e.button > 0 || e.target.closest('button')) { return; }
+    e.preventDefault(); napautus(e);
+  });
+  lava.addEventListener('pointerup', aani); lava.addEventListener('touchend', aani);
+  addEventListener('keydown', function (e) {
+    if ((e.key !== ' ' && e.key !== 'Enter') || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('button'))) { return; }
+    e.preventDefault();
+    if (!e.repeat) { aani(); napautus(e); }
+  });
+  aaniNappi.addEventListener('click', function () { mykista(!A.mykka); aaniNappi.setAttribute('aria-pressed', !A.mykka); });
+
+  new ResizeObserver(function () {
+    var w = lava.clientWidth, h = lava.clientHeight;
+    if (!w || !h || (w === W && h === H)) { return; }
+    mitoita(w, h);
+    if (!peli) { peli = aloita({ musiikki: juuri.Musiikki, mitat: L }); }
+    rasteroi(); herata();
+  }).observe(lava);
+
+  sivulle('valmis');
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>

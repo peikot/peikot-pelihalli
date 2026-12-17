@@ -1,0 +1,4 @@
+[
+  { "id": "pomputtelu", "nimi": "Pomputtelu", "tekija": "", "ohje": "Napauta, kun pallo osuu jalkaan.", "katto": 9999 },
+  { "id": "juoksu", "nimi": "Peikkojuoksu", "tekija": "Mikko", "ohje": "Napauta ja hyppää esteiden yli.", "katto": 9999 }
+]
