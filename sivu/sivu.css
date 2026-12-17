@@ -90,3 +90,6 @@ h2 { margin: 0 0 14px; font: 700 1.6rem/1.1 var(--font-display); letter-spacing:
 .ph-koko:focus-visible { outline: 2px solid #f1c95a; outline-offset: 2px; }
 /* Koko ruutu: lava kiinteänä koko näkymän yli (dvh: iPhonen osoiterivi huomioitu) */
 .ph-lava.koko { position: fixed; inset: 0; z-index: 3000; margin: 0; height: 100vh; height: 100dvh; border-radius: 0; }
+/* Nappi yläkulmaan: ruudun alareunassa iPhonen Safarin palkki vie napautuksen (17.12.2026 ei päässyt pois). Laatta viereen. */
+.ph-lava.koko .ph-koko { top: 8px; bottom: auto; }
+.ph-lava.koko .ph-top { left: 56px; }
