@@ -18,15 +18,12 @@
 (function () {
   'use strict';
   var el = document.getElementById('halli'), PELIT = null, KUVAT = null, lahteet = {}, paras = {}, nakyma = null, oma = null;
-  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
   function hae(osoite) { return fetch(osoite).then(function (r) { if (!r.ok) { throw new Error(osoite + ' ' + r.status); } return r.text(); }); }
 
   function lista() {
     el.innerHTML = '<h2 class="omat-otsikko">Pelihalli</h2>' +
-      (PELIT.length ? PELIT.map(function (p) {
-        return '<a class="ph-peli" href="#pelihalli/' + p.id + '"><span><span class="ph-nimi">' + esc(p.nimi) + '</span>' +
-          (p.tekija ? '<span class="ph-tekija">Tekijä: ' + esc(p.tekija) + '</span>' : '') + '<span class="ph-pelaa">Pelaa ›</span></span></a>';
-      }).join('') : '<p class="muted">Pelejä ei saatu haettua.</p>') +
+      (PELIT.length ? '<div class="ph-pelit">' + PELIT.map(function (p) { return Pelihalli.laatta(p, '', ''); }).join('') + '</div>'
+        : '<p class="muted">Pelejä ei saatu haettua.</p>') +
       '<p class="oma-peli"><a href="https://github.com/peikot/peikot-pelihalli#readme">Tee oma peli ›</a>' +
       '<label>Kokeile omaa peliä<input type="file" accept=".html,.htm,text/html"></label></p>';
   }

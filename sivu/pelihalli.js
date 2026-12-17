@@ -3,8 +3,11 @@
    Pelit ovat julkisessa repossa (config.json pelihalli.osoite): pelit.json on lista ja pelit/<id>.html yksi peli.
    Pelitiedosto on vierasta koodia, joten se ajetaan suljetussa kehyksessä (kehys):
    - sandbox="allow-scripts" ilman allow-same-origin: ei pääsyä tähän sivuun, kirjautumiseen eikä laitteen muistiin
-   - srcdoc ja sivun lisäämä CSP: ei verkkoyhteyksiä
-   - toinen lataus tarkoittaa, että peli yritti siirtää kehyksen muualle: kehys puretaan
+   - srcdoc ja sivun lisäämä CSP: ei hakuja verkosta (fetch, kuvat, skriptit, websocket, lomakkeet)
+   - toinen lataus tarkoittaa, että peli siirsi kehyksen muualle: kehys puretaan
+   Eristys suojaa sivun, tunnuksen ja laitteen. Se EI estä peliä lähettämästä ulos sitä, mitä pelillä itsellään on
+   (peikon kuvat, oma ennätys, kehykseen kirjoitettu teksti): WebRTC ohittaa CSP:n, ja peli voi ohjata oman kehyksensä
+   muualle (kokeiltu Chromella 17.12.2026). Siksi jokainen peli luetaan ennen hyväksymistä, eikä peli saa nimeä eikä tunnistetta.
    Peli ja sivu puhuvat viesteillä { peikkopeli: 1, tyyppi, ... }:
      peli → sivu   valmis | pisteet (n, kierros alkaa nollasta) | loppu (n)
      sivu → peli   peikko { kuvat: { perus, harmi, tuuletus } SVG-merkkijonoina, ennatys }
@@ -55,14 +58,17 @@
     return top.map(function (r, n) { return rivi(r, n + 1, omaId); }).join('') + (o && top.indexOf(o) < 0 ? rivi(o, '', omaId, 'ph-omarivi') : '');
   }
 
-  // ── Pelilista. listaOf(peliId) palauttaa pelin ennätykset. ──
-  function luettelo(pelit, listaOf, omaId) {
+  // ── Pelilista kuvalaattoina. listaOf(peliId) palauttaa pelin ennätykset, osoite on pelirepon juuri. ──
+  // Pelin kuva on pelit/<id>.png; jos sitä ei ole, laatassa on tyhjä vaalea pohja.
+  function laatta(p, osoite, lista) {
+    return '<a class="ph-peli" href="#pelihalli/' + p.id + '"><img class="ph-kuva" src="' + esc(osoite + 'pelit/' + p.id + '.png') + '" alt="" loading="lazy">' +
+      '<span class="ph-nimi">' + esc(p.nimi) + '</span>' + (p.tekija ? '<span class="ph-tekija">Tekijä: ' + esc(p.tekija) + '</span>' : '') +
+      (lista ? '<ol class="ph-lista">' + lista + '</ol>' : '') + '</a>';
+  }
+  function luettelo(pelit, listaOf, omaId, osoite) {
     return '<div class="omat-head"><a class="takaisin" href="#">‹ Höntsyt</a></div><h2 class="omat-otsikko">Pelihalli</h2>' +
-      (pelit.length ? pelit.map(function (p) {
-        return '<a class="ph-peli" href="#pelihalli/' + p.id + '"><span><span class="ph-nimi">' + esc(p.nimi) + '</span>' +
-          (p.tekija ? '<span class="ph-tekija">Tekijä: ' + esc(p.tekija) + '</span>' : '') + '<span class="ph-pelaa">Pelaa ›</span></span>' +
-          '<ol class="ph-lista">' + rivit(listaOf(p.id), omaId) + '</ol></a>';
-      }).join('') : '<p class="muted">Pelejä ei saatu haettua.</p>');
+      (pelit.length ? '<div class="ph-pelit">' + pelit.map(function (p) { return laatta(p, osoite, rivit(listaOf(p.id), omaId)); }).join('') + '</div>'
+        : '<p class="muted">Pelejä ei saatu haettua.</p>');
   }
 
   // ── Kehys: pelitiedosto suljettuun kehykseen ──
@@ -163,7 +169,7 @@
   }
 
   var api = { kelpaaPeli: kelpaaPeli, kelpaaTulos: kelpaaTulos, srcdoc: srcdoc, jarjesta: jarjesta, top3: top3, oma: oma, kirjaa: kirjaa,
-    rivit: rivit, luettelo: luettelo, kehys: kehys, nakyma: nakyma, KATTO_MAX: KATTO_MAX };
+    rivit: rivit, laatta: laatta, luettelo: luettelo, kehys: kehys, nakyma: nakyma, KATTO_MAX: KATTO_MAX };
   juuri.Pelihalli = api;
   if (typeof module === 'object' && module.exports) { module.exports = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

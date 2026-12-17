@@ -1,4 +1,6 @@
-- [ ] Peli on yksi tiedosto `pelit/<tunnus>.html`, eikä se hae mitään verkosta
+- [ ] Peli on yksi tiedosto `pelit/<tunnus>.html`, ja koodi on luettavaa (ei pakattu)
+- [ ] Peli ei ota yhteyttä verkkoon eikä kysy pelaajalta mitään tietoja
+- [ ] Kuva `pelit/<tunnus>.png` (vaaka, 16:9)
 - [ ] Rivi lisätty tiedostoon `pelit.json`
 - [ ] Kokeiltu pelisivun kohdassa "Kokeile omaa peliä" puhelimella
 - [ ] Peli on oma tekemäni, ja se saa olla täällä MIT-lisenssillä

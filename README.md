@@ -16,7 +16,10 @@ Pelit: https://peikot.github.io/peikot-pelihalli/
 - **Yksi tiedosto.** Tyylit, koodi, kuvat ja äänet ovat kaikki samassa HTML-tiedostossa (kuvat `data:`-osoitteina tai
   piirrettynä koodilla). Koko enintään noin 300 kt.
 - **Ei verkkoa.** Peli ajetaan suljetussa kehyksessä: se ei voi hakea mitään verkosta, ei lukea eikä tallentaa mitään
-  laitteelle eikä avata linkkejä. Ulkoiset kirjastot, fontit ja kuvat eivät siis lataudu.
+  laitteelle eikä avata linkkejä. Ulkoiset kirjastot, fontit ja kuvat eivät siis lataudu. Peli ei saa muutenkaan
+  ottaa yhteyttä minnekään.
+- **Ei kysy mitään.** Peli ei pyydä pelaajalta nimeä, tunnuksia eikä muita tietoja.
+- **Luettavaa koodia.** Jokainen peli luetaan läpi ennen hyväksymistä, joten ei pakattua eikä sekoitettua koodia.
 - **Toimii puhelimella.** Ohjaus napautuksella (`pointerdown`), ja peli täyttää koko kehyksen, oli se pysty tai vaaka.
   Näppäimistö on mukava lisä.
 - **Tulos on kokonaisluku**, ja isompi on parempi.
@@ -51,7 +54,9 @@ Vasen yläkulma ja vasen alakulma kannattaa jättää vapaaksi: niissä ovat siv
 
 ## Pelin ehdottaminen
 
-Peliin kuuluu kaksi asiaa: tiedosto `pelit/<tunnus>.html` ja rivi tiedostossa [pelit.json](pelit.json).
+Peliin kuuluu kolme asiaa: tiedosto `pelit/<tunnus>.html`, kuva `pelit/<tunnus>.png` ja rivi tiedostossa
+[pelit.json](pelit.json). Kuva näkyy pelilistassa: vaakakuva suhteessa 16:9 (esimerkiksi 480 x 270), vaikkapa
+kuvakaappaus pelistä. Ilman kuvaa pelin kohdalla on tyhjä pohja.
 
 ```json
 { "id": "tunnus", "nimi": "Pelin nimi", "tekija": "Etunimi", "ohje": "Napauta ja hyppää esteiden yli.", "katto": 9999 }
