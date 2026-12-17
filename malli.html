@@ -1,4 +1,29 @@
 <!doctype html>
+<!--
+  Vuoreksen Peikkojen Pelihallin pelipohja. Tee tästä oma pelisi itse tai tekoälyn kanssa: anna tekoälylle koko tämä
+  tiedosto ja kerro, millaisen pelin haluat. Säilytä SIVU-merkityt kohdat.
+
+  Pelihalli ajaa pelin suljetussa kehyksessä. Peli toimii siellä vain, jos se noudattaa näitä sääntöjä:
+  - Yksi tiedosto: tyylit, koodi, kuvat ja äänet ovat tässä samassa tiedostossa. Kuvat data-osoitteina tai piirrettynä
+    koodilla, äänet Web Audiolla. Enintään noin 300 kt.
+  - Ei mitään verkosta: ulkoiset kirjastot, fontit, kuvat ja haut eivät lataudu. Käytä järjestelmän fontteja
+    (system-ui, sans-serif).
+  - Ei tallennusta laitteelle: selaimen muisti ja evästeet eivät toimi. Pelaajan oma ennätys tulee sivulta (ENNATYS),
+    ja sivu tallentaa tuloksen itse.
+  - Ei ilmoitusikkunoita, uusia ikkunoita eikä linkkejä: ne eivät toimi.
+  - Ei kysy pelaajalta mitään (nimeä, tunnuksia tai muita tietoja) eikä ota yhteyttä minnekään.
+  - Luettavaa koodia, ei pakattua eikä sekoitettua: jokainen peli luetaan läpi ennen hyväksymistä.
+  - Toimii puhelimella: ohjaus napautuksella (pointerdown), ja peli täyttää koko kehyksen pysty- ja vaakasuunnassa,
+    myös kun kehyksen koko muuttuu. Ääni käynnistyy vasta ensimmäisestä napautuksesta (iPhone). Näppäimistö on
+    mukava lisä.
+  - Tulos on kokonaisluku, ja isompi on parempi. Peli kertoo sen sivulle (SIVU-kohdat alla).
+  - Pelaajan hahmo on pelaajan oma peikko, jonka sivu antaa kolmena kuvana (perus, harmi, tuuletus).
+  - Sivu näyttää itse ennätyslistan, lopputuloksen, ohjeen ja koko ruudun napin, joten niitä ei piirretä peliin.
+    Jätä vasen yläkulma ja vasen alakulma vapaaksi: niissä ovat sivun ennätyslaatta ja koko ruudun nappi.
+  - Sopii kaikille: ei mainoksia eikä toisten tekijänoikeuden alaista aineistoa.
+
+  Kokeile valmista peliä puhelimella: peikot.github.io/peikot-pelihalli, kohta Kokeile omaa peliä.
+-->
 <html lang="fi">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

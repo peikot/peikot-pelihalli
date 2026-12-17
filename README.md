@@ -6,7 +6,8 @@ Pelit: https://peikot.github.io/peikot-pelihalli/
 
 ## Oman pelin tekeminen
 
-1. Kopioi [malli.html](malli.html) pohjaksi ja tee siitä oma pelisi.
+1. Kopioi [malli.html](malli.html) pohjaksi ja tee siitä oma pelisi. Jos teet pelin tekoälyllä, anna sille koko
+   malli.html ja kerro, millaisen pelin haluat: säännöt ovat tiedoston alussa.
 2. Kokeile: avaa [pelisivu](https://peikot.github.io/peikot-pelihalli/) ja valitse **Kokeile omaa peliä**. Tiedosto ajetaan
    vain omassa selaimessasi, se ei lähde minnekään.
 3. Ehdota peliä (ks. alla).
@@ -73,6 +74,8 @@ kuvakaappaus pelistä. Ilman kuvaa pelin kohdalla on tyhjä pohja.
 Tee näistä pull request. Helpoiten se käy GitHubin sivulla: avaa kansio `pelit`, valitse **Add file → Upload files** ja
 seuraa ohjeita. Jos sinulla ei ole GitHub-tunnusta, lähetä pelitiedosto seuralle
 ([yhteystiedot](https://vuoreksenpeikot.fi)).
+
+Muutos olemassa olevaan peliin tehdään samoin: muuta tiedostoa `pelit/<tunnus>.html` ja tee siitä pull request.
 
 Peli luetaan läpi ja kokeillaan puhelimella ennen hyväksymistä.
 
